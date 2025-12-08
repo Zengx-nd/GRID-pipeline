@@ -3,14 +3,14 @@ import data_unpacker as du
 import event_reconstructor as er
 import file_formatter as ff
 
-payload_number = '11'
-# payload_number = 'ground'
+payload_number = 'GRID-11B'
+# payload_number = 'NanJinDaXue-GRID-Ground-Test'
 
-if payload_number == '11':
+if payload_number == 'GRID-11B':
     from detectors.detector_grid_11b import GRID11BDetector
     detector = GRID11BDetector()
 
-if payload_number == 'ground':
+if payload_number == 'NanJinDaXue-GRID-Ground-Test':
     from detectors.detector_grid_ground import GRIDGroundDetector
     detector = GRIDGroundDetector()
 

@@ -1,5 +1,8 @@
-from numba import jit
+from numba import jit, prange
 import numpy as np
+import zlib
+import binascii
+import crc32c
 
 # https://github.com/ETLCPP/crc-table-generator
 #  crcTypes["crc16-xmodem"]    = { uint16_t(0x1021), false, false }; 
@@ -93,6 +96,87 @@ def crc32_c_nd(data):
         for j in range(data.shape[1]):
             crc_result[i] = (crc_result[i]>>8) ^ crc32_c_table[(crc_result[i] ^ data[i,j]) & 0xff]
     crc_result = crc_result ^ 0xffffffff
+    return crc_result
+
+@jit(nopython=True, parallel=True)
+def crc32_c_nd_parallel(data):
+    '''
+    Parallel version of CRC32-C calculation using Numba.
+    
+    data: must be numpy array and no more than 2 axis, dtype=np.uint8
+    '''
+    data = data.reshape(-1, data.shape[-1])
+    n_rows = data.shape[0]
+    crc_result = np.full(n_rows, 0xffffffff, dtype=np.uint32)
+    
+    # Parallel loop over rows
+    for i in prange(n_rows):
+        crc = 0xffffffff
+        for j in range(data.shape[1]):
+            crc = (crc >> 8) ^ crc32_c_table[(crc ^ data[i, j]) & 0xff]
+        crc_result[i] = crc ^ 0xffffffff
+    
+    return crc_result
+
+def crc32_c_nd_crc32c(data):
+    '''
+    CRC32-C calculation using the crc32c library.
+    
+    data: must be numpy array and no more than 2 axis, dtype=np.uint8
+    '''
+    data = data.reshape(-1, data.shape[-1])
+    n_rows = data.shape[0]
+    crc_result = np.zeros(n_rows, dtype=np.uint32)
+    
+    for i in range(n_rows):
+        crc_result[i] = crc32c.crc32c(data[i])
+    
+    return crc_result
+
+def crc32_c_nd_crc32c_bytes(data):
+    '''
+    CRC32-C calculation using the crc32c library, optimized by processing as bytes.
+    
+    This function is optimized for single CRC32-C calculation of the entire dataset.
+    
+    data: must be numpy array and no more than 2 axis, dtype=np.uint8
+    '''
+    # Convert to bytes for faster processing
+    data_bytes = data.tobytes()
+    return crc32c.crc32c(data_bytes)
+
+def crc32_ieee_nd_zlib(data):
+    '''
+    CRC32-IEEE calculation using the zlib library.
+    
+    Note: This uses CRC32-IEEE (different polynomial) instead of CRC32-C!
+    
+    data: must be numpy array and no more than 2 axis, dtype=np.uint8
+    '''
+    data = data.reshape(-1, data.shape[-1])
+    n_rows = data.shape[0]
+    crc_result = np.zeros(n_rows, dtype=np.uint32)
+    
+    for i in range(n_rows):
+        crc_result[i] = zlib.crc32(data[i]) & 0xffffffff
+    
+    return crc_result
+
+def crc32_ieee_nd_binascii(data):
+    '''
+    CRC32-IEEE calculation using the binascii library.
+    
+    Note: This uses CRC32-IEEE (different polynomial) instead of CRC32-C!
+    
+    data: must be numpy array and no more than 2 axis, dtype=np.uint8
+    '''
+    data = data.reshape(-1, data.shape[-1])
+    n_rows = data.shape[0]
+    crc_result = np.zeros(n_rows, dtype=np.uint32)
+    
+    for i in range(n_rows):
+        crc_result[i] = binascii.crc32(data[i]) & 0xffffffff
+    
     return crc_result
 
 @jit(nopython=True)

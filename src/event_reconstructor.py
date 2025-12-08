@@ -136,5 +136,6 @@ def save_events(events, save_path):
         all_hdus.append(hdu_events)
 
     print('fits_save_path: ', save_path)
-    
+    # 创建父目录（如果不存在）
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
     fits.HDUList(all_hdus).writeto(save_path, overwrite=True)

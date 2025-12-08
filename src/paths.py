@@ -21,11 +21,13 @@ source_dir = join(
     # 'data'
 )
 
-output_dir = join(
-    base_dir,
-    # 'testfiles',
-    'output'
-)
+# output_dir = join(
+#     base_dir,
+#     # 'testfiles',
+#     'output'
+# )
+
+output_dir = join(r'E:\GRID\PROJECT\PRE_PIPELINE\output_files')
 
 env = getenv("PIPELINE_ENV", "development")
 if env == 'production':

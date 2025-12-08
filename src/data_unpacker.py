@@ -8,18 +8,20 @@ import numpy as np
 from tqdm import tqdm
 
 def unpack_data(detector):
+
     path_pattern = os.path.join(detector.output_path, paths.path_packets, '*.fits')
 
     processed_log = os.path.join(detector.output_path, paths.path_log, paths.log_processed_packets)
     
     unprocessed_files = utils.find_unprocessed_files(path_pattern, processed_log)
 
+    print('Number of unprocessed files: ' + str(len(unprocessed_files)))
+
     unpacked_output_path = os.path.join(detector.output_path, paths.path_unpacked_data)
 
     # unprocessed_files = []
 
     for filename in tqdm(unprocessed_files, desc="Unpacking Packets", leave=False, ncols=100):
-        print('Unpacking data from ' + filename + '...')
         # Unpack data from file
         packets_all = {}
         unpacked_data_all_info = {}
@@ -31,8 +33,6 @@ def unpack_data(detector):
                 packet_type = hdu.name
                 packets = hdu.data['PACKET']
                 packets_all[packet_type] = packets
-
-        print("Reading File Complete ...")
         
         for packet_type in packets_all.keys():
             print(packet_type)
@@ -97,6 +97,8 @@ def save_unpacked_data(unpacked_data_all_info, save_path):
         all_hdus.append(hdu_unpacked_data)
 
     print('fits_save_path: ', save_path)
+    # 创建父目录（如果不存在）
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
     
     fits.HDUList(all_hdus).writeto(save_path, overwrite=True)
 

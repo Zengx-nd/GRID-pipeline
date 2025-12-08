@@ -8,18 +8,21 @@ import paths
 from tqdm import tqdm
 
 def extract_packets(detector):
-    path_pattern = os.path.join(r'/data/GRIDSatFTP/11B/', r'JL1PT02A03_*', '*.dat')
+
+    # path_pattern = os.path.join(r'/data/GRIDSatFTP/11B/', r'JL1PT02A03_*', '*.dat')
+    path_pattern = os.path.join(r'E:\GRID\PROJECT\PRE_PIPELINE\input_files', 'JL1PT02A03_*', '*.dat')
 
     processed_log = os.path.join(detector.output_path, paths.path_log, paths.log_processed_raw_data)
 
     unprocessed_files = utils.find_unprocessed_files(path_pattern, processed_log)
+
+    print('Number of unprocessed files: ' + str(len(unprocessed_files)))
     
     packet_output_path = os.path.join(detector.output_path, paths.path_packets)
 
     # unprocessed_files = []
     
     for filename in tqdm(unprocessed_files, desc="Extracting Packets", leave=False, ncols=100):
-        # print('Extracting packets from ' + filename + '...')
         # Extract packets from file
         packets_all_info = detector.extract_packets(filename)
         
@@ -60,8 +63,10 @@ def save_packets_tmp(packets_all_info, packet_output_path, save_filename):
 
         all_hdus.append(hdu_packet)
     save_path = os.path.join(packet_output_path, save_filename)
+    
+    # 创建父目录（如果不存在）
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
 
-    print('fits_save_path: ', save_path)
     fits.HDUList(all_hdus).writeto(save_path, overwrite=True)
 
 

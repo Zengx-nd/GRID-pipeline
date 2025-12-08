@@ -87,6 +87,8 @@ def save_evt_files(detector): # temprorary, to be modified, only for GRID-11B
             all_hdus.append(hdu_evt)
         
         save_path = os.path.join(detector.output_path, paths.path_evt_files, 'ground_test_evt_' + os.path.basename(filename)[8:]) 
+        # 创建父目录（如果不存在）
+        os.makedirs(os.path.dirname(save_path), exist_ok=True)
         fits.HDUList(all_hdus).writeto(save_path, overwrite=True)
 
         print('fits_save_path: ', save_path)

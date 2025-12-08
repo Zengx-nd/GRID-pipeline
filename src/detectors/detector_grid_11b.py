@@ -24,7 +24,8 @@ class GRID11BDetector(Detector):
         self.event_pattern = re.compile(b'\x1c\x1c\x22\x88.{520}\xcc\x11\x88\x22', re.S)
         self.spectra_pattern = re.compile(b'\\x3f\\x3f\x44\xcc.{520}\x33\xff\xcc\x44', re.S)
 
-        self.output_path = r'/srv/gridftp/GRID-11B_temporary_pipeline/output'
+        # self.output_path = r'/srv/gridftp/GRID-11B_temporary_pipeline/output'
+        self.output_path = r'E:\GRID\PROJECT\PRE_PIPELINE\output_files'
 
 
     def find_and_unpack_lvds_packets(self, data_lvds: bytes) -> dict:
@@ -35,11 +36,13 @@ class GRID11BDetector(Detector):
             data_lvds (bytes): 字节形式的原始数据
 
         Returns:
-            dict: 
+            dict:
                 data(bytes): 提取出的数据部分的拼接，期望也为应用层数据包的拼接
                 lvds_count(int): 找到的lvds包总数
                 errors(dict[str, int]): 各种错误的数量统计
         """
+        from tqdm import tqdm
+        
         # 依据帧头帧尾和长度获得所有包
         lvds_packets = re.findall(self.lvds_pattern, data_lvds)
         
@@ -50,7 +53,7 @@ class GRID11BDetector(Detector):
         datas = []
         checksum_error_count = 0
         len_error_count = 0
-        for packet in lvds_packets:
+        for packet in tqdm(lvds_packets, desc="LVDS Packets", leave=False, ncols=80):
             # 长度检查
             data_len = struct.unpack('>H', packet[4: 6])[0] + 1
             if data_len > 2036 or data_len <= 4:
@@ -87,6 +90,8 @@ class GRID11BDetector(Detector):
         Returns:
             dict[str, bytes]: 按照帧类型分开的应用层包字节数据
         """
+        from tqdm import tqdm
+        
         apps_packet_count = 0
         checksum_error_count = 0
         len_error_count = 0
@@ -94,8 +99,10 @@ class GRID11BDetector(Detector):
 
         hk_data = []
         sci_data = []
-
-        for match in self.app_header_pattern.finditer(data_app):
+        
+        # 先获取所有匹配项以便显示进度条
+        matches = list(self.app_header_pattern.finditer(data_app))
+        for match in tqdm(matches, desc="App Packets", leave=False, ncols=80):
             start_pos = match.start()
             apps_packet_count += 1
             
@@ -169,6 +176,8 @@ class GRID11BDetector(Detector):
         Returns:
             dict: 键为包类型，值为[utcs, timestamps, packets, 包长度(字节)]，暂时仅处理特征量数据
         """
+        from tqdm import tqdm
+        
         # 依据帧头帧尾和长度获得所有包
         event_frames = re.findall(self.event_pattern, data_sci)
 
@@ -182,7 +191,7 @@ class GRID11BDetector(Detector):
         checksum_error_count = 0
         time_error_count = 0
 
-        for frame in event_frames:
+        for frame in tqdm(event_frames, desc="TTE Frames", leave=False, ncols=80):
             # 校验和检查
             check_sum = struct.unpack('>H', frame[522: 524])[0]
             if check_sum != crc16_xmodem_nd(np.frombuffer(frame[0: 522], dtype=np.uint8)):
@@ -220,6 +229,8 @@ class GRID11BDetector(Detector):
         Returns:
             dict: 键为包类型，值为[utcs, timestamps, packets, 包长度(字节)]，暂时仅处理特征量数据
         """
+        from tqdm import tqdm
+        
         # 依据帧头帧尾和长度获得所有包
         spectra_frames = re.findall(self.spectra_pattern, data_sci)
 
@@ -233,7 +244,7 @@ class GRID11BDetector(Detector):
         checksum_error_count = 0
         time_error_count = 0
 
-        for frame in spectra_frames:
+        for frame in tqdm(spectra_frames, desc="Spec Frames", leave=False, ncols=80):
             # 校验和检查
             check_sum = struct.unpack('>H', frame[522: 524])[0]
             if check_sum != crc16_xmodem_nd(np.frombuffer(frame[0: 522], dtype=np.uint8)):
@@ -271,6 +282,8 @@ class GRID11BDetector(Detector):
         Returns:
             list: 值为[utcs, [], packets, 包长度(字节)]
         """
+        from tqdm import tqdm
+        
         # 依据帧头和长度获得所有包
         hk_frames = re.findall(self.housekeeping_pattern, data_hk)
 
@@ -285,9 +298,10 @@ class GRID11BDetector(Detector):
         checksum_error_count = 0
         # print('######################################')
         # print('HK file length error Warning!!! :')
-        for frame in hk_frames:
+        for frame in tqdm(hk_frames, desc="HK Frames", leave=False, ncols=80):
             if len(frame) != 187:
-                print('% ')
+                # 记录错误但不打印，避免干扰进度条
+                continue
 
             # CRC-16 校验
             check_sum = struct.unpack('>H', frame[185 : 187])[0]
@@ -357,13 +371,13 @@ class GRID11BDetector(Detector):
         """
 
         if packet_type == 'EVENTS':
-            unpacked = unpack_event_packets(raw_packets)
+            unpacked = self.unpack_event_packets(raw_packets)
 
         elif packet_type == 'SPECTRA':
-            unpacked = unpack_spec_packets(raw_packets)
+            unpacked = self.unpack_spec_packets(raw_packets)
 
         elif packet_type == 'HOUSEKEEPING': 
-            unpacked = unpack_hk_packets(raw_packets)
+            unpacked = self.unpack_hk_packets(raw_packets)
 
         return unpacked
 
@@ -401,6 +415,218 @@ class GRID11BDetector(Detector):
         a, b, c = ec_high[0], ec_high[1], ec_high[2]
         energy = a * adc_calibrated**2 + b * adc_calibrated + c
         return energy
+
+
+    def unpack_event_packets(self, raw_packets) -> dict[str, list]:
+
+        fields = {
+            'UTC': [],
+            'TIMESTAMP_REF': [],
+            'TIMESTAMP_OFFSET': [],
+            'CHANNEL': [],
+            'ADC_VALUE': []
+        }
+
+        # # print("unpacking events")
+
+        for pkt in raw_packets:
+            # 解析包头信息
+            utc = struct.unpack('>I', pkt[4:8])[0]
+            timestamp_ref = struct.unpack('>Q', pkt[12:20])[0]
+            channel = struct.unpack('>H', pkt[20:22])[0]
+
+            # 解析事件体（每个包包含41个事件）
+            for i in range(41):
+                offset              =   28 + 12*i
+                timestamp_offset    =   struct.unpack('>I', pkt[offset:offset+4])[0]
+                adc_max             =   struct.unpack('>H', pkt[offset+4:offset+6])[0]
+                adc_base            =   round(struct.unpack('>H', pkt[offset+6:offset+8])[0] / 4)
+                
+                fields['UTC']               .append(utc)
+                fields['TIMESTAMP_REF']     .append(timestamp_ref)
+                fields['TIMESTAMP_OFFSET']  .append(timestamp_offset)
+                fields['CHANNEL']           .append(channel)
+                fields['ADC_VALUE']         .append(adc_max - adc_base)
+
+        # 构建返回数据结构
+        #  unpacked[key] = [format, unit, data_array]
+
+        unpacked = {
+            'UTC': ['J', 's', fields['UTC']],
+            'TIMESTAMP_REF': ['K', '', fields['TIMESTAMP_REF']],
+            'TIMESTAMP_OFFSET': ['J', '', fields['TIMESTAMP_OFFSET']],
+            'CHANNEL': ['I', '', fields['CHANNEL']],
+            'ADC_VALUE': ['I', '', fields['ADC_VALUE']]
+        }
+
+        return unpacked
+
+    def unpack_spec_packets(self, raw_packets) -> dict[str, list]:
+        fields = {
+                    'UTC': [],
+                    'TIMESTAMP_REF': [],
+                    'TIMESTAMP_OFFSET': [],
+                    'CHANNEL': [],
+                    'LONG_SPECTRA':[],
+                    'SHORT_SPECTRA':[]
+                }
+
+        print("unpacking spec")
+
+        for pkt in raw_packets:
+            # 解析包头信息
+            
+            utc                 =   struct.unpack('>I', pkt[4:8])[0]
+            timestamp_ref       =   struct.unpack('>Q', pkt[12:20])[0]
+            timestamp_offset    =   struct.unpack('>Q', pkt[30:38])[0]
+            channel             =   struct.unpack('>H', pkt[20:22])[0]
+            
+            spectrum_long = []
+            spectrum_shorts = []
+            for i in range(82):
+                spectrum_long .append(struct.unpack('>H', pkt[38+2*i:38+2*i+2])[0])
+            for i in range(20):
+                spectrum_short = []
+                for j in range(8):
+                    spectrum_short .append(struct.unpack('>H', pkt[202+16*i+2*j:202+16*i+2*j+2])[0])
+                spectrum_shorts .append(spectrum_short)
+            
+            fields['UTC']               .append(utc)
+            fields['TIMESTAMP_REF']     .append(timestamp_ref)
+            fields['TIMESTAMP_OFFSET']  .append(timestamp_offset)
+            fields['CHANNEL']           .append(channel)
+            fields['LONG_SPECTRA']      .append(spectrum_long)
+            fields['SHORT_SPECTRA']     .append(spectrum_shorts)
+
+        # 构建返回数据结构
+        unpacked = {
+            'UTC': ['J', 's', fields['UTC']],
+            'TIMESTAMP_REF': ['K', '', fields['TIMESTAMP_REF']],
+            'TIMESTAMP_OFFSET': ['J', '', fields['TIMESTAMP_OFFSET']],
+            'CHANNEL': ['I', '', fields['CHANNEL']],
+
+            #  FITS 格式类型 是否会允许每个单元格存储 list 或者 Matrix 
+            'LONG_SPECTRA': ['I', '', fields['LONG_SPECTRA']], 
+            'SHORT_SPECTRA': ['I', '', fields['SHORT_SPECTRA']]
+        }
+
+        return unpacked
+
+    def unpack_hk_packets(self, raw_packets) -> dict[str, list]:
+
+        total_hk_num = len(raw_packets)
+        print('hk_num = ', total_hk_num)
+
+        # all_len = set()
+        # for packet in raw_packets:
+        #     all_len.add(len(packet))
+        # if (len(all_len)>1):
+        #     print('#'*300)
+        # print(all_len)
+
+        utc = []
+
+        sipm_temp0 = []
+        sipm_temp1 = []
+        sipm_temp2 = []
+        sipm_temp3 = []
+        vmon0 =      []
+        vmon1 =      []
+        vmon2 =      []
+        vmon3 =      []
+        imon0 =      []
+        imon1 =      []
+        imon2 =      []
+        imon3 =      []
+
+        strTrack_1_q1 = []
+        strTrack_1_q2 = []
+        strTrack_1_q3 = []
+        strTrack_1_q4 = []
+        strTrack_2_q1 = []
+        strTrack_2_q2 = []
+        strTrack_2_q3 = []
+        strTrack_2_q4 = []
+
+        Longitude = []
+        Latitude = []
+
+        for package in raw_packets:
+
+            # print(len(package))
+            
+            t = struct.unpack('>I', package[4 : 8])[0]
+            utc.        append(t)
+
+            t = struct.unpack('>H', package[86  :  88])[0]
+            sipm_temp0. append(t if t < (1<<15) else -((1 << 16) - t + 1))
+            t = struct.unpack('>H', package[92  :  94])[0]
+            sipm_temp1. append(t if t < (1<<15) else -((1 << 16) - t + 1))
+            t = struct.unpack('>H', package[98  : 100])[0]
+            sipm_temp2. append(t if t < (1<<15) else -((1 << 16) - t + 1))
+            t = struct.unpack('>H', package[104 : 106])[0]
+            sipm_temp3. append(t if t < (1<<15) else -((1 << 16) - t + 1))
+            
+            vmon0.  append(struct.unpack('>H', package[82  :  84])[0])
+            vmon1.  append(struct.unpack('>H', package[88  :  90])[0])
+            vmon2.  append(struct.unpack('>H', package[94  :  96])[0])
+            vmon3.  append(struct.unpack('>H', package[100 : 102])[0])
+            
+            imon0.  append(struct.unpack('>H', package[84  :  86])[0])
+            imon1.  append(struct.unpack('>H', package[90  :  92])[0])
+            imon2.  append(struct.unpack('>H', package[96  :  98])[0])
+            imon3.  append(struct.unpack('>H', package[102 : 104])[0])
+
+            strTrack_1_q1.  append(struct.unpack('>I', package[142 : 146])[0])
+            strTrack_1_q2.  append(struct.unpack('>I', package[146 : 150])[0])
+            strTrack_1_q3.  append(struct.unpack('>I', package[150 : 154])[0])
+            strTrack_1_q4.  append(struct.unpack('>I', package[154 : 158])[0])
+
+            strTrack_2_q1.  append(struct.unpack('>I', package[165 : 169])[0])
+            strTrack_2_q2.  append(struct.unpack('>I', package[169 : 173])[0])
+            strTrack_2_q3.  append(struct.unpack('>I', package[173 : 177])[0])
+            strTrack_2_q4.  append(struct.unpack('>I', package[177 : 181])[0])
+
+            Longitude.  append(struct.unpack('>H', package[181 : 183])[0])
+            Latitude.   append(struct.unpack('>H', package[183 : 185])[0])
+
+        # 构建返回数据结构
+        unpacked = {
+            'UTC': ['J', 's', utc],
+
+            # 数字量 / 100 得到 开氏温度， 减去 273.15 得到 摄氏度
+            'SIPM_TEMP0': ['I', '0.01K', sipm_temp0],
+            'SIPM_TEMP1': ['I', '0.01K', sipm_temp1],
+            'SIPM_TEMP2': ['I', '0.01K', sipm_temp2],
+            'SIPM_TEMP3': ['I', '0.01K', sipm_temp3],
+            'VMON0': ['I', 'mV', vmon0],
+            'VMON1': ['I', 'mV', vmon1],
+            'VMON2': ['I', 'mV', vmon2],
+            'VMON3': ['I', 'mV', vmon3],
+            'IMON0': ['I', 'uA', imon0],
+            'IMON1': ['I', 'uA', imon1],
+            'IMON2': ['I', 'uA', imon2],
+            'IMON3': ['I', 'uA', imon3],
+            
+            # 星敏-1 与 星敏-2 [q1, q2, q3] 为矢量 q4 为标量  当量为 1/2147483647
+            'SCTR_1_Q1': ['J', '', strTrack_1_q1], 
+            'SCTR_1_Q2': ['J', '', strTrack_1_q2],
+            'SCTR_1_Q3': ['J', '', strTrack_1_q3],
+            'SCTR_1_Q4': ['J', '', strTrack_1_q4],
+            'SCTR_2_Q1': ['J', '', strTrack_2_q1],
+            'SCTR_2_Q2': ['J', '', strTrack_2_q2],
+            'SCTR_2_Q3': ['J', '', strTrack_2_q3],
+            'SCTR_2_Q4': ['J', '', strTrack_2_q4],
+
+            # 星下点经度 与 星下点纬度   单位：度  权重：0.01/bit 
+            'LONGITUDE': ['I', 'degree', strTrack_1_q1],
+            'LATITUDE': ['I', 'degree', strTrack_1_q1]
+        }
+
+        return unpacked
+    
+
+
     
 def read_ec_coef(path) -> dict:
 
@@ -421,218 +647,6 @@ def read_ec_coef(path) -> dict:
 
     return ec_low, ec_high
 
-
-
-
-
-
-def unpack_event_packets(raw_packets) -> dict[str, list]:
-
-    fields = {
-        'UTC': [],
-        'TIMESTAMP_REF': [],
-        'TIMESTAMP_OFFSET': [],
-        'CHANNEL': [],
-        'ADC_VALUE': []
-    }
-
-    print("unpacking events")
-
-    for pkt in raw_packets:
-        # 解析包头信息
-        utc = struct.unpack('>I', pkt[4:8])[0]
-        timestamp_ref = struct.unpack('>Q', pkt[12:20])[0]
-        channel = struct.unpack('>H', pkt[20:22])[0]
-
-        # 解析事件体（每个包包含41个事件）
-        for i in range(41):
-            offset              =   28 + 12*i
-            timestamp_offset    =   struct.unpack('>I', pkt[offset:offset+4])[0]
-            adc_max             =   struct.unpack('>H', pkt[offset+4:offset+6])[0]
-            adc_base            =   round(struct.unpack('>H', pkt[offset+6:offset+8])[0] / 4)
-            
-            fields['UTC']               .append(utc)
-            fields['TIMESTAMP_REF']     .append(timestamp_ref)
-            fields['TIMESTAMP_OFFSET']  .append(timestamp_offset)
-            fields['CHANNEL']           .append(channel)
-            fields['ADC_VALUE']         .append(adc_max - adc_base)
-
-    # 构建返回数据结构
-    #  unpacked[key] = [format, unit, data_array]
-
-    unpacked = {
-        'UTC': ['J', 's', fields['UTC']],
-        'TIMESTAMP_REF': ['K', '', fields['TIMESTAMP_REF']],
-        'TIMESTAMP_OFFSET': ['J', '', fields['TIMESTAMP_OFFSET']],
-        'CHANNEL': ['I', '', fields['CHANNEL']],
-        'ADC_VALUE': ['I', '', fields['ADC_VALUE']]
-    }
-
-    return unpacked
-
-def unpack_spec_packets(raw_packets) -> dict[str, list]:
-    fields = {
-                'UTC': [],
-                'TIMESTAMP_REF': [],
-                'TIMESTAMP_OFFSET': [],
-                'CHANNEL': [],
-                'LONG_SPECTRA':[],
-                'SHORT_SPECTRA':[]
-            }
-
-    print("unpacking spec")
-
-    for pkt in raw_packets:
-        # 解析包头信息
-        
-        utc                 =   struct.unpack('>I', pkt[4:8])[0]
-        timestamp_ref       =   struct.unpack('>Q', pkt[12:20])[0]
-        timestamp_offset    =   struct.unpack('>Q', pkt[30:38])[0]
-        channel             =   struct.unpack('>H', pkt[20:22])[0]
-        
-        spectrum_long = []
-        spectrum_shorts = []
-        for i in range(82):
-            spectrum_long .append(struct.unpack('>H', pkt[38+2*i:38+2*i+2])[0])
-        for i in range(20):
-            spectrum_short = []
-            for j in range(8):
-                spectrum_short .append(struct.unpack('>H', pkt[202+16*i+2*j:202+16*i+2*j+2])[0])
-            spectrum_shorts .append(spectrum_short)
-        
-        fields['UTC']               .append(utc)
-        fields['TIMESTAMP_REF']     .append(timestamp_ref)
-        fields['TIMESTAMP_OFFSET']  .append(timestamp_offset)
-        fields['CHANNEL']           .append(channel)
-        fields['LONG_SPECTRA']      .append(spectrum_long)
-        fields['SHORT_SPECTRA']     .append(spectrum_shorts)
-
-    # 构建返回数据结构
-    unpacked = {
-        'UTC': ['J', 's', fields['UTC']],
-        'TIMESTAMP_REF': ['K', '', fields['TIMESTAMP_REF']],
-        'TIMESTAMP_OFFSET': ['J', '', fields['TIMESTAMP_OFFSET']],
-        'CHANNEL': ['I', '', fields['CHANNEL']],
-
-        #  FITS 格式类型 是否会允许每个单元格存储 list 或者 Matrix 
-        'LONG_SPECTRA': ['I', '', fields['LONG_SPECTRA']], 
-        'SHORT_SPECTRA': ['I', '', fields['SHORT_SPECTRA']]
-    }
-
-    return unpacked
-
-def unpack_hk_packets(raw_packets) -> dict[str, list]:
-
-    total_hk_num = len(raw_packets)
-    print('hk_num = ', total_hk_num)
-
-    # all_len = set()
-    # for packet in raw_packets:
-    #     all_len.add(len(packet))
-    # if (len(all_len)>1):
-    #     print('#'*300)
-    # print(all_len)
-
-    utc = []
-
-    sipm_temp0 = []
-    sipm_temp1 = []
-    sipm_temp2 = []
-    sipm_temp3 = []
-    vmon0 =      []
-    vmon1 =      []
-    vmon2 =      []
-    vmon3 =      []
-    imon0 =      []
-    imon1 =      []
-    imon2 =      []
-    imon3 =      []
-
-    strTrack_1_q1 = []
-    strTrack_1_q2 = []
-    strTrack_1_q3 = []
-    strTrack_1_q4 = []
-    strTrack_2_q1 = []
-    strTrack_2_q2 = []
-    strTrack_2_q3 = []
-    strTrack_2_q4 = []
-
-    Longitude = []
-    Latitude = []
-
-    for package in raw_packets:
-
-        # print(len(package))
-        
-        t = struct.unpack('>I', package[4 : 8])[0]
-        utc.        append(t)
-
-        t = struct.unpack('>H', package[86  :  88])[0]
-        sipm_temp0. append(t if t < (1<<15) else -((1 << 16) - t + 1))
-        t = struct.unpack('>H', package[92  :  94])[0]
-        sipm_temp1. append(t if t < (1<<15) else -((1 << 16) - t + 1))
-        t = struct.unpack('>H', package[98  : 100])[0]
-        sipm_temp2. append(t if t < (1<<15) else -((1 << 16) - t + 1))
-        t = struct.unpack('>H', package[104 : 106])[0]
-        sipm_temp3. append(t if t < (1<<15) else -((1 << 16) - t + 1))
-        
-        vmon0.  append(struct.unpack('>H', package[82  :  84])[0])
-        vmon1.  append(struct.unpack('>H', package[88  :  90])[0])
-        vmon2.  append(struct.unpack('>H', package[94  :  96])[0])
-        vmon3.  append(struct.unpack('>H', package[100 : 102])[0])
-        
-        imon0.  append(struct.unpack('>H', package[84  :  86])[0])
-        imon1.  append(struct.unpack('>H', package[90  :  92])[0])
-        imon2.  append(struct.unpack('>H', package[96  :  98])[0])
-        imon3.  append(struct.unpack('>H', package[102 : 104])[0])
-
-        strTrack_1_q1.  append(struct.unpack('>I', package[142 : 146])[0])
-        strTrack_1_q2.  append(struct.unpack('>I', package[146 : 150])[0])
-        strTrack_1_q3.  append(struct.unpack('>I', package[150 : 154])[0])
-        strTrack_1_q4.  append(struct.unpack('>I', package[154 : 158])[0])
-
-        strTrack_2_q1.  append(struct.unpack('>I', package[165 : 169])[0])
-        strTrack_2_q2.  append(struct.unpack('>I', package[169 : 173])[0])
-        strTrack_2_q3.  append(struct.unpack('>I', package[173 : 177])[0])
-        strTrack_2_q4.  append(struct.unpack('>I', package[177 : 181])[0])
-
-        Longitude.  append(struct.unpack('>H', package[181 : 183])[0])
-        Latitude.   append(struct.unpack('>H', package[183 : 185])[0])
-
-    # 构建返回数据结构
-    unpacked = {
-        'UTC': ['J', 's', utc],
-
-        # 数字量 / 100 得到 开氏温度， 减去 273.15 得到 摄氏度
-        'SIPM_TEMP0': ['I', '0.01K', sipm_temp0],
-        'SIPM_TEMP1': ['I', '0.01K', sipm_temp1],
-        'SIPM_TEMP2': ['I', '0.01K', sipm_temp2],
-        'SIPM_TEMP3': ['I', '0.01K', sipm_temp3],
-        'VMON0': ['I', 'mV', vmon0],
-        'VMON1': ['I', 'mV', vmon1],
-        'VMON2': ['I', 'mV', vmon2],
-        'VMON3': ['I', 'mV', vmon3],
-        'IMON0': ['I', 'uA', imon0],
-        'IMON1': ['I', 'uA', imon1],
-        'IMON2': ['I', 'uA', imon2],
-        'IMON3': ['I', 'uA', imon3],
-        
-        # 星敏-1 与 星敏-2 [q1, q2, q3] 为矢量 q4 为标量  当量为 1/2147483647
-        'SCTR_1_Q1': ['J', '', strTrack_1_q1], 
-        'SCTR_1_Q2': ['J', '', strTrack_1_q2],
-        'SCTR_1_Q3': ['J', '', strTrack_1_q3],
-        'SCTR_1_Q4': ['J', '', strTrack_1_q4],
-        'SCTR_2_Q1': ['J', '', strTrack_2_q1],
-        'SCTR_2_Q2': ['J', '', strTrack_2_q2],
-        'SCTR_2_Q3': ['J', '', strTrack_2_q3],
-        'SCTR_2_Q4': ['J', '', strTrack_2_q4],
-
-        # 星下点经度 与 星下点纬度   单位：度  权重：0.01/bit 
-        'LONGITUDE': ['I', 'degree', strTrack_1_q1],
-        'LATITUDE': ['I', 'degree', strTrack_1_q1]
-    }
-
-    return unpacked
 
 
 
